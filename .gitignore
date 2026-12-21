@@ -1,0 +1,5 @@
+# The recall tree holds names, phone numbers and addresses. Everything is ignored unless it is listed here.
+/*
+!/.gitignore
+!/README.md
+!/recall-tree.html

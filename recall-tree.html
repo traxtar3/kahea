@@ -1,0 +1,1381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No internet access: only this page and the data file next to it. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' file:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Recall Tree</title>
+<style>
+:root {
+    --panel-width: 360px;
+    color-scheme: dark;
+    --bg: #0d1117; --panel: #161b22; --input: #0d1117; --button: #21262d;
+    --hover: #1b2430; --selected: #1f3350; --line: #30363d; --text: #e6edf3; --muted: #9aa4af;
+    --accent: #79c0ff; --cobalt: #1f6feb; --warning: #e4b65f; --danger: #ff8585; --good: #63c899;
+    --band: #1c2b47; --tile-line: #3b4a63; --conn: #56657a;
+}
+.light {
+    color-scheme: light;
+    --bg: #f4f6fb; --panel: #fff; --input: #fff; --button: #eef1f4; --hover: #eef3fb; --selected: #ddeeff;
+    --line: #cbd3db; --text: #1f2328; --muted: #57606a; --accent: #0860ca; --cobalt: #0860ca;
+    --warning: #9a6200; --danger: #b92525; --good: #1a7034;
+    --band: #c9d6ff; --tile-line: #59606b; --conn: #6b7280;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+    margin: 0; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.45;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+button {
+    cursor: pointer; background: var(--button); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px; font-weight: 500; line-height: 1.3;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--cobalt); border-color: var(--cobalt); color: #fff; font-weight: 650; }
+button.danger { color: var(--danger); background: transparent; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; text-align: left; }
+button.link:hover { text-decoration: underline; }
+input:not([type="checkbox"]), textarea, select {
+    background: var(--input); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; font: inherit; font-size: 13px;
+}
+:is(input, textarea, select):focus { border-color: var(--accent); outline: none; }
+
+/* Top bar */
+#top {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 9px 14px;
+    background: var(--panel); border-top: 3px solid var(--cobalt); border-bottom: 1px solid var(--line);
+}
+h1 { font-size: 18px; margin: 0 8px 0 0; letter-spacing: -.01em; }
+.search { position: relative; flex: 0 1 280px; }
+.search input { width: 100%; }
+#found {
+    position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: max(100%, 380px); max-height: 60vh; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 30px #0006; padding: 4px;
+}
+#found .hit { display: block; width: 100%; text-align: left; border: 0; background: transparent; font-size: 12px; padding: 6px 8px; }
+#found .hit:hover, #found .hit:focus { background: var(--hover); }
+#found .none { padding: 6px 8px; color: var(--muted); font-size: 12px; }
+#top label { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.spacer { flex: 1; }
+#theme { background: transparent; color: var(--muted); }
+#count { font-size: 12px; color: var(--muted); }
+
+#file-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 14px 0; padding: 10px 12px;
+    background: var(--panel); border: 1px solid var(--warning); border-radius: 8px;
+}
+#file-bar p { margin: 0; flex: 1 1 260px; }
+#file-bar .where { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+#file-bar code { color: var(--text); overflow-wrap: anywhere; user-select: all; }
+#notice { color: var(--warning); margin: 8px 14px 0; font-size: 13px; }
+#notice:empty { display: none; }
+
+/* Two columns: the tree and the side panel */
+#layout { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+
+#chart-area { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 7px 14px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.crumb { font-size: 12px; padding: 2px 8px; background: transparent; }
+.crumb.here { color: var(--accent); border-color: var(--accent); }
+.sep { color: var(--muted); }
+#crumbs .hint { color: var(--muted); margin-left: auto; font-size: 11px; }
+#chart { flex: 1; overflow: auto; cursor: grab; }
+#chart.panning { cursor: grabbing; }
+#tree { display: flex; justify-content: center; width: max-content; min-width: 100%; padding: 26px 30px 60px; }
+/* The panel takes its width from the chart. Widening the tree by the same amount keeps every tile where it was. */
+body.panel-open #tree { min-width: calc(100% + var(--panel-width)); }
+.empty-chart { margin: 60px auto; max-width: 420px; text-align: center; color: var(--muted); display: grid; gap: 12px; justify-items: center; }
+
+/* The tree. Each branch is a tile with its children below; connectors are borders. */
+.forest { display: flex; gap: 36px; align-items: flex-start; }
+.branch { display: flex; flex-direction: column; align-items: center; }
+.kids { display: flex; justify-content: center; padding-top: 22px; position: relative; }
+.kids::before { content: ""; position: absolute; top: 0; left: 50%; height: 22px; border-left: 1px solid var(--conn); }
+.kids > .branch { position: relative; padding: 22px 6px 0; }
+.kids > .branch::before, .kids > .branch::after {
+    content: ""; position: absolute; top: 0; width: 50%; height: 22px; border-top: 1px solid var(--conn);
+}
+.kids > .branch::before { right: 50%; }
+.kids > .branch::after { left: 50%; border-left: 1px solid var(--conn); }
+.kids > .branch:first-child::before, .kids > .branch:last-child::after { border-top: 0; }
+/* When every child is a leaf they stack in a column, so wide sections stay narrow. */
+.branch.stacked { align-items: flex-start; }
+.branch.stacked > .tile, .branch.stacked > .head { margin: 0 14px; }
+.stack { display: flex; flex-direction: column; gap: 8px; padding: 20px 0 0 28px; }
+.leaf { position: relative; }
+.leaf::before { content: ""; position: absolute; left: -7px; top: 50%; width: 7px; border-top: 1px solid var(--conn); }
+/* Each leaf draws the line down its own height and the gap below; the last stops at its middle. */
+.leaf::after { content: ""; position: absolute; left: -7px; top: 0; height: calc(100% + 8px); border-left: 1px solid var(--conn); }
+.leaf:first-child::after { top: -20px; height: calc(100% + 28px); }
+.leaf:last-child::after { height: 50%; }
+.leaf:first-child:last-child::after { height: calc(50% + 20px); }
+
+/* Where a section starts, a small box with its name sits on the line just above that tile. */
+.head { display: flex; flex-direction: column; align-items: center; }
+.office-label {
+    position: relative; max-width: 196px; margin-bottom: 6px; padding: 1px 8px;
+    font-size: 10px; font-weight: 700; letter-spacing: .03em; line-height: 14px; border-radius: 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #0d1117; background: var(--office);
+}
+.head > .office-label + .tile::before { content: ""; position: absolute; left: 50%; top: -7px; height: 6px; border-left: 1px solid var(--conn); }
+/* In a column the side line meets the tile, not the name above it (16px name + 6px gap). */
+body:not(.no-offices) .leaf.labeled::before { top: calc(50% + 11px); }
+body:not(.no-offices) .leaf.labeled:last-child::after { height: calc(50% + 11px); }
+body:not(.no-offices) .leaf.labeled:first-child:last-child::after { height: calc(50% + 31px); }
+body.no-offices .office-label, body.no-offices .head > .tile::before { display: none; }
+
+.tile {
+    position: relative; width: 196px; background: var(--panel); border: 1px solid var(--tile-line); border-radius: 6px;
+    font-size: 12px; line-height: 1.3; text-align: center; cursor: pointer; user-select: none;
+}
+.tile:hover { background: var(--hover); }
+.t-top {
+    display: flex; justify-content: space-between; gap: 6px; padding: 4px 8px; font-size: 11px; font-weight: 650;
+    background: var(--band); border-bottom: 1px solid var(--tile-line); border-radius: 5px 5px 0 0;
+}
+.t-top span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t-name { padding: 6px 8px 3px; font-weight: 650; overflow-wrap: anywhere; }
+.t-phone { padding: 0 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t-phone b { font-weight: 600; color: var(--muted); font-size: 10px; margin-right: 4px; }
+.t-addr, .t-note { margin: 5px 8px 0; padding-top: 4px; border-top: 1px dashed var(--line); font-size: 11px; overflow-wrap: anywhere; white-space: pre-line; }
+.t-note { color: var(--muted); font-style: italic; }
+.tile > :last-child:not(.more) { padding-bottom: 8px; }
+.tile:has(> .more) { padding-bottom: 8px; }
+body.hide-address .t-addr, body.hide-notes .t-note { display: none; }
+.faint { color: var(--muted); font-style: italic; font-weight: 400; }
+.tile.selected { outline: 2px solid var(--accent); outline-offset: 3px; }
+.tile.flash { animation: flash 1.4s ease-out; }
+@keyframes flash { 0%, 40% { box-shadow: 0 0 0 6px var(--accent); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.drop-on { outline: 2px dashed var(--accent) !important; outline-offset: 3px; }
+.more {
+    position: absolute; z-index: 1; left: 50%; bottom: -11px; transform: translateX(-50%); white-space: nowrap;
+    font-size: 10px; padding: 1px 9px; border-radius: 10px; background: var(--bg); color: var(--muted);
+}
+body.picking .tile { cursor: crosshair; }
+
+/* Side panel */
+#panel { width: var(--panel-width); overflow-y: auto; padding: 14px 16px 30px; border-left: 1px solid var(--line); background: var(--panel); }
+.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.panel-head h2 { font-size: 15px; margin: 0; }
+.close { background: transparent; border: 0; font-size: 18px; padding: 0 6px; color: var(--muted); }
+.reports { font-size: 12px; color: var(--muted); display: grid; gap: 6px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.reports strong { color: var(--text); font-weight: 600; }
+.calls { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.fields { display: grid; gap: 10px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.field { display: grid; gap: 4px; }
+.field > span { font-size: 11px; color: var(--muted); }
+.field :is(input, textarea, select) { width: 100%; }
+.field textarea { resize: vertical; }
+.controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.panel-actions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.panel-actions .danger { margin-left: auto; }
+#file-line { color: var(--muted); font-size: 11px; margin: 0; padding: 5px 14px; border-top: 1px solid var(--line); }
+
+/* Dialogs */
+dialog {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+    padding: 22px; max-height: 88vh; overflow-y: auto; box-shadow: 0 14px 45px #0006;
+}
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+dialog h2 { font-size: 16px; margin: 0 0 10px; }
+.ask { width: 440px; max-width: calc(100vw - 48px); line-height: 1.55; }
+.ask p { margin: 0 0 20px; white-space: pre-line; }
+.ask form { display: grid; gap: 12px; }
+.ask form p { margin: 0; }
+.ask .controls { justify-content: flex-end; }
+.sure { background: #853535 !important; border-color: #853535 !important; color: #fff !important; }
+
+/* Printing */
+#print-pages { display: none; }
+#print-pages.measuring { display: block; position: absolute; left: -100000px; top: 0; visibility: hidden; }
+.print-page .forest { width: max-content; }
+.print-page h2 { font-size: 14px; margin: 0 0 8px; }
+/* The overview: each top person over a grid of the people they call, so a long row wraps. */
+.print-page .forest.wrapped { flex-direction: column; align-items: center; gap: 30px; }
+.ov-top { display: flex; flex-direction: column; align-items: center; }
+.ov-grid { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 18px 12px; max-width: 1150px;
+    margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--conn); position: relative; }
+.ov-grid::before { content: ""; position: absolute; top: -23px; left: 50%; height: 22px; border-left: 1px solid var(--conn); }
+.ov-below { font-size: 10px; color: var(--muted); padding: 0 6px 4px; }
+table.roster { border-collapse: collapse; width: 100%; font-size: 12px; }
+.roster :is(th, td) { border-bottom: 1px solid #999; padding: 4px 6px; text-align: left; vertical-align: top; }
+.roster th { font-weight: 700; border-bottom: 2px solid #000; }
+.roster td { white-space: pre-line; }
+.roster .nowrap { white-space: nowrap; }
+@media print {
+    body.paged #chart, body.paged #crumbs { display: none !important; }
+    body.paged #print-pages { display: block; }
+    .print-page { break-after: page; }
+    .print-page:last-child { break-after: auto; }
+    :root, :root.light {
+        --bg: #fff; --panel: #fff; --text: #000; --muted: #444; --band: #dfe6ff; --tile-line: #555; --conn: #555;
+        --warning: #8a5a00; --good: #1a7034; --accent: #0860ca; --line: #999;
+    }
+    #top, #panel, #file-bar, #notice, #file-line, .more, #crumbs .hint { display: none !important; }
+    body { display: block; height: auto; overflow: visible; }
+    #layout { display: block; }
+    #chart { overflow: visible; }
+    body.panel-open #tree, #tree { min-width: 0; padding: 6px 0 0; justify-content: flex-start; }
+    #crumbs { border: 0; }
+    .crumb { border: 0; padding: 0; }
+    .tile { break-inside: avoid; }
+    .roster tr { break-inside: avoid; }
+    .office-label, .t-top { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .tile.selected { outline: 0; }
+    @page { size: landscape; margin: 10mm; }
+    .print-page.list { page: roster; }
+    @page roster { size: portrait; margin: 12mm; }
+}
+</style>
+<script>
+// Before the page is drawn, so the light theme never flashes dark. Each browser remembers its choice.
+"use strict";
+let theme = "dark";
+function setTheme(name) {
+    theme = name === "light" ? "light" : "dark";
+    document.documentElement.className = theme === "light" ? "light" : "";
+}
+try { setTheme(localStorage.getItem("recall-tree-theme")); } catch { /* Storage is off: start dark. */ }
+</script>
+</head>
+<body>
+<header id="top">
+    <h1>Recall Tree</h1>
+    <div class="search">
+        <input id="find" type="search" placeholder="Find a name, rank, section or phone number" autocomplete="off">
+        <div id="found" hidden></div>
+    </div>
+    <label>Levels
+        <select id="depth"><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="99" selected>All</option></select>
+    </label>
+    <label>Zoom
+        <select id="zoom" title="Or scroll the wheel over the chart"></select>
+    </label>
+    <label title="Show each section's name in a small box above the tile where it starts"><input type="checkbox" id="offices" checked> Sections</label>
+    <label><input type="checkbox" id="show-address"> Address</label>
+    <label><input type="checkbox" id="show-notes" checked> Notes</label>
+    <span id="count"></span>
+    <span class="spacer"></span>
+    <button type="button" id="export" title="A table sorted by last name, for Excel">Export CSV</button>
+    <button type="button" id="print">Print</button>
+    <button type="button" id="theme" title="Light or dark">◐</button>
+</header>
+<div id="file-bar" hidden><p></p></div>
+<p id="notice" role="status"></p>
+<div id="layout">
+    <section id="chart-area">
+        <nav id="crumbs" aria-label="Branch"></nav>
+        <div id="chart"><div id="tree"></div></div>
+        <div id="print-pages"></div>
+    </section>
+    <aside id="panel" hidden></aside>
+</div>
+<p id="file-line" hidden><span></span> <button type="button" class="link" id="other-file">Use a different folder</button></p>
+<datalist id="section-names"></datalist>
+<script>
+"use strict";
+const FILE_NAME = "recall-tree-data.json";
+const el = id => document.getElementById(id);
+const stamp = () => new Date().toISOString();
+const today = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const text = v => v == null ? "" : String(v).trim();
+const list = v => Array.isArray(v) ? v : [];
+// crypto.randomUUID only exists on secure pages; some browsers don't count a file opened from disk.
+const newId = () => crypto.randomUUID?.() ??
+    "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+// Names as "Last, First M.". Typed with a comma it's LAST, FIRST MIDDLE; without one, LAST FIRST MIDDLE.
+const SUFFIX = /^(JR|SR|II|III|IV|V)$/;
+const capWord = w => w.toLowerCase().replace(/(^|[-'\u2019])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/^Mc(\p{L})/u, (m, b) => "Mc" + b.toUpperCase());
+function formatName(raw) {
+    const s = text(raw).replace(/\./g, " ").replace(/\s+/g, " ").trim();
+    if (!s) return "";
+    let last, rest;
+    if (s.includes(",")) {
+        const i = s.indexOf(",");
+        last = s.slice(0, i).trim().split(" ").filter((w, n) => !(n > 0 && SUFFIX.test(w.toUpperCase())));
+        rest = s.slice(i + 1).replace(/,/g, " ").split(" ").filter(Boolean);
+    } else {
+        const w = s.split(" ");
+        last = [w.shift()];
+        rest = w;
+    }
+    rest = rest.filter(w => !SUFFIX.test(w.toUpperCase()));
+    const [first = "", middle = ""] = rest;
+    return last.map(capWord).join(" ") + (first ? ", " + capWord(first) : "") + (middle ? " " + middle[0].toUpperCase() + "." : "");
+}
+// Phone numbers: ten digits show as 555-555-1234, seven (such as DSN) as 555-1234. Anything else stays as typed.
+function cleanPhone(v) {
+    const s = text(v), d = s.replace(/\D/g, "");
+    if (/[a-z]/i.test(s.replace(/\b(ext|x)\b/gi, ""))) return s;
+    if (d.length === 11 && d[0] === "1") return `${d.slice(1, 4)}-${d.slice(4, 7)}-${d.slice(7)}`;
+    if (d.length === 10) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
+    if (d.length === 7) return `${d.slice(0, 3)}-${d.slice(3)}`;
+    return s;
+}
+
+let data = null, handle = null, folder = null, remembered = null, beside = false, size = 0;
+let queue = Promise.resolve(), pending = 0;
+let focus = null, depth = 99, selected = null, picking = false;
+const expanded = new Set(), collapsed = new Set();
+let dragging = null, ix = null, panelFor = null, panelSeen = null;
+
+/* ---------- The data file ----------
+   recallTreeData({...}) so the page can load it as a script when it opens. One person per line. */
+
+function cleanPeople(raw) {
+    const people = list(raw).filter(t => typeof t?.id === "string").map(t => ({
+        id: t.id, parent: typeof t.parent === "string" ? t.parent : null, order: Number(t.order) || 0,
+        grade: text(t.grade), name: formatName(t.name), section: text(t.section), cell: text(t.cell), desk: text(t.desk), other: text(t.other),
+        address: String(t.address ?? "").trim(), note: String(t.note ?? "").trim(), updated_at: text(t.updated_at)
+    }));
+    const byId = new Map(people.map(t => [t.id, t]));
+    for (const t of people) if (t.parent && !byId.has(t.parent)) t.parent = null;
+    for (const t of people) {  // A damaged file could loop; cut the loop where it closes.
+        const seen = new Set([t.id]);
+        for (let p = t.parent; p; p = byId.get(p)?.parent ?? null) {
+            if (p === t.id) { t.parent = null; break; }
+            if (seen.has(p)) break;
+            seen.add(p);
+        }
+    }
+    return people;
+}
+
+function checked(raw) {
+    if (raw?.app !== "recall-tree" || typeof raw.id !== "string") throw new Error("That isn't a recall tree data file.");
+    if (raw.version > 1) throw new Error("That data file was made by a newer version of this page.");
+    return {app: "recall-tree", version: 1, id: raw.id, saved_at: text(raw.saved_at), people: cleanPeople(raw.people)};
+}
+
+function decode(body) {
+    const inside = body.match(/^\s*recallTreeData\(([\s\S]*)\)\s*;?\s*$/);
+    let raw;
+    try { raw = JSON.parse(inside ? inside[1] : body); }
+    catch { throw new Error("That isn't a recall tree data file, or it is damaged. Nothing was changed."); }
+    return checked(raw);
+}
+
+function encode(d) {
+    const {people, ...head} = d;
+    return `recallTreeData(${JSON.stringify(head).slice(0, -1)},\n"people":[\n${people.map(r => JSON.stringify(r)).join(",\n")}\n]})\n`;
+}
+
+let incoming = null;
+window.recallTreeData = raw => { incoming = raw; };
+function loadNeighbor() {
+    return new Promise(resolve => {
+        const script = document.createElement("script");
+        const end = result => { script.remove(); resolve(result); };
+        incoming = null;
+        script.onerror = () => end({found: false});
+        script.onload = () => {
+            const raw = incoming;
+            incoming = null;
+            try { end({found: true, data: checked(raw)}); }
+            catch (error) { end({found: true, error: raw ? error.message : `${FILE_NAME} is next to this page but can't be read. It may be damaged.`}); }
+        };
+        script.src = `${FILE_NAME}?t=${Date.now()}`;
+        document.head.append(script);
+    });
+}
+
+async function readFrom(file) {
+    let body;
+    try { body = await (await file.getFile()).text(); }
+    catch (error) {
+        throw new Error(error.name === "NotFoundError" ? "The data file was moved, renamed or deleted." : `The data file couldn't be read (${error.name}).`);
+    }
+    return {data: decode(body), size: new Blob([body]).size};
+}
+
+async function writeTo(file, d) {
+    const body = encode(d);
+    let out;
+    try {
+        out = await file.createWritable();
+        await out.write(body);
+        await out.close();  // The old file stays whole until this finishes.
+    } catch (error) {
+        await out?.abort().catch(() => {});
+        throw new Error(`Not saved. The browser couldn't write to the data file (${error.name}). Try again.`);
+    }
+    return new Blob([body]).size;
+}
+
+/* ---------- Remembering the file on this computer ---------- */
+
+function store(mode, work) {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open("recall-tree-files", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("files");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const tx = open.result.transaction("files", mode);
+            const request = work(tx.objectStore("files"));
+            tx.oncomplete = () => { open.result.close(); resolve(request.result); };
+            tx.onerror = tx.onabort = () => { open.result.close(); reject(tx.error); };
+        };
+    });
+}
+const recall = () => store("readonly", s => s.get(location.pathname)).catch(() => null);
+const remember = file => store("readwrite", s => s.put(file, location.pathname)).catch(() => {});
+
+/* ---------- Connecting ---------- */
+
+const pickerTypes = [{description: "Recall tree data", accept: {"application/json": [".json"]}}];
+const canSave = typeof window.showOpenFilePicker === "function";
+
+async function permitted(target) {
+    if (await target.queryPermission({mode: "readwrite"}) === "granted" ||
+        await target.requestPermission({mode: "readwrite"}) === "granted") return;
+    remembered = target;
+    throw new Error("The browser wasn't given permission to save, so this is still view only.");
+}
+
+async function useFile(file, parent = null) {
+    if (!parent) await permitted(file);
+    const read = await readFrom(file);
+    const neighbor = await loadNeighbor();
+    const same = Boolean(neighbor.data) && neighbor.data.id === read.data.id && neighbor.data.saved_at === read.data.saved_at;
+    if (neighbor.data && !same) {
+        const go = await ask(`"${file.name}" isn't the same as the data file next to this page. It may be an older or separate copy. ` +
+            "The page always opens the one next to it, so changes saved here won't show there.", "Use it anyway");
+        if (!go) return false;
+    }
+    handle = file;
+    folder = parent;
+    beside = same;
+    remembered = parent || file;
+    data = read.data;
+    size = read.size;
+    await remember(remembered);
+    return true;
+}
+
+async function useFolder(target) {
+    await permitted(target);
+    let file;
+    try { file = await target.getFileHandle(FILE_NAME); }
+    catch (error) {
+        if (error.name !== "NotFoundError") throw new Error(`That folder couldn't be read (${error.name}).`);
+        try { await target.keys().next(); }
+        catch { throw new Error(`The folder "${target.name}" was moved, renamed or deleted. Choose it again.`); }
+        if ((await loadNeighbor()).found) throw new Error(`That folder has no ${FILE_NAME}. Choose the folder this page is in.`);
+        if (!await ask(`"${target.name}" has no ${FILE_NAME}. Create a new, empty one? If you already have a recall tree on another ` +
+            "computer, cancel and let OneDrive finish syncing first.", "Create it")) return false;
+        file = await target.getFileHandle(FILE_NAME, {create: true});
+        return startFile(file, target);
+    }
+    return useFile(file, target);
+}
+
+const pickFolder = async () => useFolder(await showDirectoryPicker({id: "recall-tree", mode: "readwrite"}));
+
+async function pickFile() {
+    const [file] = await showOpenFilePicker({id: "recall-tree", types: pickerTypes});
+    return useFile(file);
+}
+
+async function createFile() {
+    return startFile(await showSaveFilePicker({id: "recall-tree", suggestedName: FILE_NAME, types: pickerTypes}));
+}
+
+async function startFile(file, parent = null) {
+    if ((await file.getFile()).size) throw new Error("That file already has something in it, so it was left alone. Use Find my data file to open it.");
+    await writeTo(file, {app: "recall-tree", version: 1, id: newId(), saved_at: stamp(), people: []});
+    const ok = await useFile(file, parent);
+    if (ok && !beside) {
+        say(`Created "${file.name}", but the page can't see it. To open by itself it must be named ${FILE_NAME} and sit in the same folder as this page.`);
+    }
+    return ok;
+}
+
+const reconnect = () => remembered.kind === "directory" ? useFolder(remembered) : useFile(remembered);
+
+async function connected() {
+    if (handle) return;
+    if (!canSave) throw new Error("Not saved. This browser can't save to a local file. Open this page in Microsoft Edge or Chrome on a computer.");
+    let ok;
+    try { ok = await (remembered ? reconnect() : pickFolder()); }
+    catch (error) { if (error.name !== "AbortError") throw error; }
+    if (!ok) throw new Error("Not saved. Connect the folder first.");
+}
+
+async function attempt(action) {
+    say("");
+    try { return await action(); }
+    catch (error) {
+        if (error.name !== "AbortError") say(error.message);  // AbortError: the file window was closed.
+        return false;
+    } finally { render(); }
+}
+
+// Every change starts from what is in the file right now, so a change made on another
+// computer isn't overwritten.
+async function change(edit) {
+    await connected();
+    pending++;
+    const job = queue.then(async () => {
+        const latest = (await readFrom(handle)).data;
+        const result = edit(latest) || {};
+        if (result.write !== false) {
+            latest.saved_at = stamp();
+            size = await writeTo(handle, latest);
+        }
+        data = latest;
+        // While someone is typing in the side panel, keep their place.
+        if (panelFor && el("panel").contains(document.activeElement)) {
+            panelSeen = latest.people.find(t => t.id === panelFor)?.updated_at ?? panelSeen;
+        }
+        return result;
+    });
+    queue = job.catch(() => {}).finally(() => pending--);
+    return job;
+}
+
+/* ---------- Looking things up ---------- */
+
+function index() {
+    const tiles = data?.people || [];
+    const byId = new Map(tiles.map(t => [t.id, t])), kids = new Map(), roots = [];
+    for (const t of tiles) {
+        if (t.parent && byId.has(t.parent)) {
+            if (!kids.has(t.parent)) kids.set(t.parent, []);
+            kids.get(t.parent).push(t);
+        } else roots.push(t);
+    }
+    const byOrder = (a, b) => a.order - b.order;
+    roots.sort(byOrder);
+    for (const k of kids.values()) k.sort(byOrder);
+    ix = {tiles, byId, kids, roots, stats: new Map()};
+}
+const kidsOf = id => ix.kids.get(id) || [];
+function stats(id) {
+    if (ix.stats.has(id)) return ix.stats.get(id);
+    let total = 0;
+    for (const k of kidsOf(id)) total += 1 + stats(k.id).total;
+    const s = {total};
+    ix.stats.set(id, s);
+    return s;
+}
+function ancestors(id) {
+    const out = [];
+    for (let p = ix.byId.get(id)?.parent; p && ix.byId.has(p); p = ix.byId.get(p).parent) out.unshift(ix.byId.get(p));
+    return out;
+}
+const personLabel = t => t ? [t.grade, t.name].filter(Boolean).join(" ") || "New person" : "";
+// Sorted by last name, which is how names are written ("Last, First M.").
+const byName = (a, b) => (a.name || "~").localeCompare(b.name || "~", undefined, {sensitivity: "base"});
+
+/* ---------- Changes ---------- */
+
+function findTile(latest, id) {
+    const t = latest.people.find(x => x.id === id);
+    if (!t) throw new Error("That person was removed somewhere else. The tree now shows the latest.");
+    return t;
+}
+const nextOrder = (tiles, parent) => Math.max(-1, ...tiles.filter(t => t.parent === parent).map(t => t.order)) + 1;
+
+async function addTile(parent) {
+    const result = await attempt(() => change(latest => {
+        if (parent) findTile(latest, parent);
+        const up = parent && latest.people.find(x => x.id === parent);
+        const t = {id: newId(), parent, order: nextOrder(latest.people, parent), grade: "", name: "", section: up?.section || "",
+            cell: "", desk: "", other: "", address: "", note: "", updated_at: stamp()};
+        latest.people.push(t);
+        return {tile: t};
+    }));
+    if (!result?.tile) return;
+    if (parent) { expanded.add(parent); collapsed.delete(parent); }
+    reveal(result.tile.id);
+    el("panel").querySelector('[name="grade"]')?.focus();
+}
+
+function saveFields(id, fields) {
+    return attempt(async () => {
+        const result = await change(latest => {
+            const found = findTile(latest, id);
+            if (id === panelFor && panelSeen && found.updated_at !== panelSeen) {
+                panelFor = null;  // Rebuild the panel from the file.
+                throw new Error("This person was changed somewhere else. The panel now shows the latest; make your change again.");
+            }
+            Object.assign(found, fields, {updated_at: stamp()});
+            return {tile: found};
+        });
+        if (id === panelFor) panelSeen = result.tile.updated_at;
+    });
+}
+
+const moveTile = (id, parent) => attempt(async () => {
+    picking = false;
+    await change(latest => {
+        const t = findTile(latest, id);
+        if (parent) {
+            for (let a = findTile(latest, parent); a; a = a.parent ? latest.people.find(x => x.id === a.parent) : null) {
+                if (a.id === id) throw new Error("Someone can't be called by themselves or by a person they call.");
+            }
+        }
+        if (t.parent === parent) return {write: false};
+        t.parent = parent;
+        t.order = nextOrder(latest.people.filter(x => x.id !== id), parent);
+        t.updated_at = stamp();
+        return {};
+    });
+    if (parent) { expanded.add(parent); collapsed.delete(parent); }
+});
+
+const reorder = (id, step) => attempt(() => change(latest => {
+    const t = findTile(latest, id);
+    const sibs = latest.people.filter(x => x.parent === t.parent).sort((a, b) => a.order - b.order);
+    sibs.forEach((s, i) => { s.order = i; });
+    const i = sibs.indexOf(t), j = i + step;
+    if (j < 0 || j >= sibs.length) return {write: false};
+    sibs[i].order = j;
+    sibs[j].order = i;
+    t.updated_at = stamp();
+    return {};
+}));
+
+// Each tile is a person's only record, so removing one deletes their details.
+async function deleteFlow(t) {
+    const kids = kidsOf(t.id), all = stats(t.id).total;
+    let mode = "one";
+    if (kids.length) {
+        mode = await choose(`Remove ${personLabel(t)}? They call ${all} ${all === 1 ? "person" : "people"}, counting those further down.`, [
+            ["up", `Remove only them; ${kids.length === 1 ? "the person they call moves" : `the ${kids.length} they call move`} up a level`],
+            ["all", `Remove all ${all + 1}`, "sure"]]);
+        if (!mode) return;
+    } else if (!await ask(`Remove ${personLabel(t)} and their contact details? This can't be undone.`, "Remove", true)) return;
+    await attempt(async () => {
+        await change(latest => {
+            const found = findTile(latest, t.id), tiles = latest.people;
+            if (mode === "all") {
+                const gone = new Set([found.id]);
+                for (let grew = true; grew;) {
+                    grew = false;
+                    for (const x of tiles) if (x.parent && gone.has(x.parent) && !gone.has(x.id)) { gone.add(x.id); grew = true; }
+                }
+                latest.people = tiles.filter(x => !gone.has(x.id));
+            } else {
+                let n = nextOrder(tiles, found.parent);
+                for (const x of tiles.filter(x => x.parent === found.id).sort((a, b) => a.order - b.order)) {
+                    x.parent = found.parent;
+                    x.order = n++;
+                    x.updated_at = stamp();
+                }
+                latest.people = tiles.filter(x => x.id !== found.id);
+            }
+            return {};
+        });
+        if (focus === t.id) focus = t.parent;
+        selected = null;
+    });
+}
+
+/* ---------- CSV export ---------- */
+
+function csvCell(v) {
+    let s = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;  // So Excel doesn't run it as a formula.
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function download(rows) {
+    const blob = new Blob(["\ufeff" + rows.map(r => r.map(csvCell).join(",")).join("\r\n")], {type: "text/csv"});
+    const a = node("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `recall-roster-${today()}.csv`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// The contact table: everyone, by last name. Shared by Export CSV and printing the contact list.
+function rosterRows(withAddress = true) {
+    const rows = [["Rank", "Name", "Section", "Cell phone", "Desk phone", "Other phone", ...(withAddress ? ["Address"] : [])]];
+    for (const t of [...ix.tiles].sort(byName)) {
+        rows.push([t.grade, t.name, t.section, t.cell, t.desk, t.other, ...(withAddress ? [t.address] : [])]);
+    }
+    return rows;
+}
+
+function exportFlow() {
+    if (!data?.people.length) return say("There is nobody to export yet.");
+    download(rosterRows(true));
+}
+
+/* ---------- Drawing ---------- */
+
+function node(tag, content, className) {
+    const made = document.createElement(tag);
+    if (content !== undefined) made.textContent = content;
+    if (className) made.className = className;
+    return made;
+}
+function button(label, className, action) {
+    const made = node("button", label, className);
+    made.type = "button";
+    made.onclick = action;
+    return made;
+}
+// Names end with a period ("Last, First M."), so a sentence ending with one doesn't get a second.
+const tidy = message => String(message).replace(/\.\.(?=\s|$)/g, ".");
+const say = message => { el("notice").textContent = tidy(message); };
+const kilobytes = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+
+function choose(message, options) {
+    return new Promise(resolve => {
+        const d = node("dialog", undefined, "ask"), c = node("div", undefined, "controls");
+        const cancel = button("Cancel", "", () => d.close(""));
+        c.append(cancel);
+        for (const [key, label, cls] of options) c.append(button(label, cls || "", () => d.close(key)));
+        d.append(node("p", tidy(message)), c);
+        d.addEventListener("close", () => { d.remove(); resolve(d.returnValue || null); }, {once: true});
+        document.body.append(d);
+        d.showModal();
+        cancel.focus();
+    });
+}
+const ask = (message, yes, danger = false) => choose(message, [["yes", yes, danger ? "sure" : "primary"]]).then(r => r === "yes");
+
+function formDialog(title, fields, yes, note = "") {
+    return new Promise(resolve => {
+        const d = node("dialog", undefined, "ask"), f = node("form"), inputs = {};
+        f.method = "dialog";
+        f.append(node("h2", title));
+        if (note) f.append(node("p", note, "note"));
+        for (const [key, label, opts = {}] of fields) {
+            const w = node("label", undefined, "field"), input = node(opts.options ? "select" : "input");
+            if (opts.options) for (const [v, l] of opts.options) input.append(new Option(l, v));
+            if (opts.value) input.value = opts.value;
+            input.name = key;
+            w.append(node("span", label), input);
+            f.append(w);
+            inputs[key] = input;
+        }
+        const c = node("div", undefined, "controls"), ok = node("button", yes, "primary");
+        ok.value = "ok";
+        c.append(button("Cancel", "", () => d.close("")), ok);
+        f.append(c);
+        d.append(f);
+        d.addEventListener("close", () => {
+            d.remove();
+            resolve(d.returnValue === "ok" ? Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()])) : null);
+        }, {once: true});
+        document.body.append(d);
+        d.showModal();
+        inputs[fields[0][0]].focus();
+    });
+}
+
+// The browser won't open its folder picker at this page's folder, so the bar says where that is.
+function pageFolder() {
+    if (location.protocol !== "file:") return "";
+    let path = decodeURIComponent(location.pathname).replace(/\/[^/]*$/, "");
+    if (/^\/[A-Za-z]:/.test(path)) path = path.slice(1).replace(/\//g, "\\");  // Windows: C:\Users\...
+    else if (location.host) path = `\\\\${location.host}${path.replace(/\//g, "\\")}`;  // A network share.
+    return path;
+}
+
+function renderFile() {
+    const bar = el("file-bar"), message = bar.querySelector("p");
+    bar.querySelectorAll("button").forEach(b => b.remove());
+    bar.hidden = Boolean(handle);
+    const add = (label, action, primary) => bar.append(button(label, primary ? "primary" : "", () => attempt(action)));
+    if (!canSave) {
+        message.textContent = "This browser can't save to a local file. Open this page in Microsoft Edge or Chrome on a computer.";
+    } else if (data) {
+        message.textContent = remembered ? "View only until you reconnect."
+            : "Found your data file. To make changes, connect the folder this page is in, once on this computer.";
+        if (remembered) add("Click to reconnect", reconnect, true);
+        add(remembered ? "Choose the folder again" : "Connect folder", pickFolder, !remembered);
+        add("Data file only", pickFile);
+    } else {
+        message.textContent = `There's no readable ${FILE_NAME} in the same folder as this page. Connect the folder to find it or start a new one.`;
+        if (remembered) add("Click to reconnect", reconnect, true);
+        add("Connect folder", pickFolder, !remembered);
+        add("Find my data file", pickFile);
+        add("Create a new data file", createFile);
+    }
+    const where = pageFolder();
+    if (canSave && !remembered && where) {
+        const line = node("span", "This page is in ", "where");
+        line.append(node("code", where));
+        message.append(line);
+    }
+    el("file-line").hidden = !handle;
+    if (handle) el("file-line").querySelector("span").textContent = `Saving to ${handle.name}, ${kilobytes(size)}.`;
+    el("count").textContent = data?.people.length ? `${data.people.length} ${data.people.length === 1 ? "person" : "people"}` : "";
+}
+
+function renderCrumbs() {
+    const nav = el("crumbs");
+    nav.replaceChildren();
+    const all = button("Whole tree", focus ? "crumb" : "crumb here", () => { focus = null; render(); });
+    all.dataset.drop = "top";
+    all.title = "Drop a person here to make them top level";
+    nav.append(all);
+    if (focus && ix.byId.has(focus)) {
+        for (const a of [...ancestors(focus), ix.byId.get(focus)]) {
+            nav.append(node("span", "›", "sep"), button(personLabel(a), a.id === focus ? "crumb here" : "crumb", () => { focus = a.id; render(); }));
+        }
+    }
+    nav.append(node("span", "Scroll to zoom, drag open space to move. Double-click a person to show only who they call. Drag a person onto someone else to change who calls them.", "hint"));
+}
+
+function tileEl(t) {
+    const div = node("div", undefined, "tile");
+    div.dataset.id = t.id;
+    div.draggable = true;
+    div.tabIndex = 0;
+    div.classList.toggle("selected", t.id === selected);
+    const top = node("div", undefined, "t-top");
+    top.append(node("span", t.grade), node("span", t.section));
+    div.append(top, node("div", t.name || "New person", "t-name" + (t.name ? "" : " faint")));
+    const phone = (label, v) => { if (!v) return; const p = node("div", undefined, "t-phone"); p.append(node("b", label), document.createTextNode(v)); div.append(p); };
+    phone("CELL", t.cell);
+    phone("DESK", t.desk);
+    phone("OTHER", t.other);
+    if (!t.cell && !t.desk && !t.other) div.append(node("div", "No phone number", "t-phone faint"));
+    if (t.address) div.append(node("div", t.address, "t-addr"));
+    if (t.note) div.append(node("div", t.note, "t-note"));
+    return div;
+}
+
+/* Sections. A tile starts a section when its section differs from the nearest one above it;
+   tiles left blank belong to the section above. The same section gets the same color everywhere. */
+const OFFICE_COLORS = ["#5b9be0", "#4fb386", "#d39a3c", "#a982dc", "#dc6f8a", "#3db3b8", "#a3ad4a", "#d2804c", "#7f8fe8", "#c47fc0"];
+const officeKey = v => text(v).toUpperCase();
+let officeColors = new Map();
+function colorOffices() {
+    const keys = new Set();
+    for (const t of data?.people || []) if (officeKey(t.section)) keys.add(officeKey(t.section));
+    officeColors = new Map([...keys].sort().map((k, i) => [k, OFFICE_COLORS[i % OFFICE_COLORS.length]]));
+}
+function officeAbove(t) {
+    for (let u = ix.byId.get(t.parent), n = 0; u && n < 500; u = ix.byId.get(u.parent), n++) if (u.section) return officeKey(u.section);
+    return "";
+}
+const startsOffice = (t, above) => Boolean(officeKey(t.section)) && officeKey(t.section) !== above;
+function officeHead(t, tile) {
+    const head = node("div", undefined, "head"), label = node("div", t.section, "office-label");
+    label.style.setProperty("--office", officeColors.get(officeKey(t.section)) || OFFICE_COLORS[0]);
+    label.title = "Section: " + t.section;
+    head.append(label, tile);
+    return head;
+}
+
+function branch(t, level, above = officeAbove(t)) {
+    const b = node("div", undefined, "branch"), kids = kidsOf(t.id), tile = tileEl(t);
+    const mine = officeKey(t.section) || above;
+    b.append(startsOffice(t, above) ? officeHead(t, tile) : tile);
+    if (!kids.length) return b;
+    const open = expanded.has(t.id) || (level < depth - 1 && !collapsed.has(t.id));
+    const more = button(open ? "−" : `+ ${stats(t.id).total} below`, "more", event => {
+        event.stopPropagation();
+        if (open) { collapsed.add(t.id); expanded.delete(t.id); } else { expanded.add(t.id); collapsed.delete(t.id); }
+        render();
+    });
+    more.title = open ? "Hide the people this person calls" : "Show the people this person calls";
+    tile.append(more);
+    if (!open) return b;
+    if (kids.length > 1 && kids.every(k => !kidsOf(k.id).length)) {
+        b.classList.add("stacked");
+        const stack = node("div", undefined, "stack");
+        for (const k of kids) {
+            const leaf = node("div", undefined, "leaf"), kt = tileEl(k);
+            if (startsOffice(k, mine)) { leaf.classList.add("labeled"); leaf.append(officeHead(k, kt)); } else leaf.append(kt);
+            stack.append(leaf);
+        }
+        b.append(stack);
+    } else {
+        const row = node("div", undefined, "kids");
+        for (const k of kids) row.append(branch(k, level + 1, mine));
+        b.append(row);
+    }
+    return b;
+}
+
+function renderTree() {
+    const tree = el("tree");
+    tree.replaceChildren();
+    if (focus && !ix.byId.has(focus)) focus = null;
+    if (!data) return;
+    colorOffices();
+    if (!ix.tiles.length) {
+        const box = node("div", undefined, "empty-chart");
+        box.append(node("p", "Nobody yet. Start with the person who starts the recall, then add the people they call."),
+            button("Add the first person", "primary", () => addTile(null)));
+        tree.append(box);
+        return;
+    }
+    if (focus) tree.append(branch(ix.byId.get(focus), 0));
+    else {
+        const forest = node("div", undefined, "forest");
+        for (const r of ix.roots) forest.append(branch(r, 0));
+        tree.append(forest);
+    }
+    const sections = new Map();
+    for (const t of ix.tiles) if (t.section && !sections.has(officeKey(t.section))) sections.set(officeKey(t.section), t.section);
+    el("section-names").replaceChildren(...[...sections.values()].sort((a, b) => a.localeCompare(b)).map(v => new Option(v)));
+}
+
+function renderPanel(force = false) {
+    const panel = el("panel"), t = selected && ix.byId.get(selected);
+    document.body.classList.toggle("panel-open", Boolean(t));
+    if (!t) { panel.hidden = true; panelFor = null; return; }
+    panel.hidden = false;
+    const typing = panel.contains(document.activeElement) && document.activeElement.matches("input, textarea, select");
+    if (!force && panelFor === t.id && (panelSeen === t.updated_at || typing)) return;
+    panelFor = t.id;
+    panelSeen = t.updated_at;
+    panel.replaceChildren();
+
+    const head = node("div", undefined, "panel-head");
+    head.append(node("h2", "Person"), button("×", "close", () => select(null)));
+    const up = ix.byId.get(t.parent), reports = node("div", undefined, "reports"), line = node("div");
+    line.append(document.createTextNode("Called by "), node("strong", up ? personLabel(up) : "nobody (starts the recall)"));
+    const rb = node("div", undefined, "controls");
+    rb.append(button("Change", "", () => {
+        picking = true;
+        document.body.classList.add("picking");
+        say("Click the person who calls them. Press Esc to cancel.");
+    }));
+    if (up) rb.append(button("Make top level", "", () => moveTile(t.id, null)));
+    reports.append(line, rb);
+    const kids = kidsOf(t.id);
+    if (kids.length) {
+        const calls = node("div", undefined, "calls");
+        calls.append(node("span", `Calls ${kids.length}:`));
+        for (const k of kids) calls.append(button(personLabel(k), "link", () => reveal(k.id)));
+        reports.append(calls);
+    }
+
+    const field = (label, key, opts = {}) => {
+        const w = node("label", undefined, "field"), input = node(opts.area ? "textarea" : "input");
+        input.name = key;
+        input.value = t[key];
+        if (opts.list) input.setAttribute("list", opts.list);
+        if (opts.placeholder) input.placeholder = opts.placeholder;
+        if (opts.area) input.rows = opts.area;
+        input.onchange = () => {
+            let v = opts.area ? input.value.trim() : input.value.trim();
+            if (key === "name") v = formatName(v);
+            if (key === "cell" || key === "desk" || key === "other") v = cleanPhone(v);
+            input.value = v;
+            saveFields(t.id, {[key]: v});
+        };
+        w.append(node("span", label), input);
+        return w;
+    };
+    const fields = node("div", undefined, "fields"), pair = node("div", undefined, "pair"), phones = node("div", undefined, "pair");
+    pair.append(field("Rank", "grade"), field("Section", "section", {list: "section-names"}));
+    phones.append(field("Cell phone", "cell"), field("Desk phone", "desk"));
+    fields.append(field("Name (Last, First M.)", "name", {placeholder: "Doe, Jane Q."}), pair, phones, field("Other phone (optional)", "other"),
+        field("Address", "address", {area: 2}), field("Note", "note", {area: 3}));
+
+    const actions = node("div", undefined, "controls panel-actions");
+    actions.append(
+        button("Add someone they call", "primary", () => addTile(t.id)),
+        button("Show only this branch", "", () => { focus = t.id; render(); centerChart(); }),
+        button("Earlier in call order", "", () => reorder(t.id, -1)),
+        button("Later in call order", "", () => reorder(t.id, 1)),
+        button("Remove", "danger", () => deleteFlow(t)));
+    panel.append(head, reports, fields, actions);
+}
+
+function render() {
+    index();
+    document.body.classList.toggle("picking", picking);
+    if (selected && !ix.byId.has(selected)) selected = null;
+    renderFile();
+    renderCrumbs();
+    renderTree();
+    renderPanel();
+}
+
+// Selecting doesn't redraw the chart, so a double-click lands on the same tile.
+function select(id) {
+    selected = id;
+    picking = false;
+    document.body.classList.remove("picking");
+    for (const t of document.querySelectorAll(".tile.selected")) t.classList.remove("selected");
+    if (id) for (const t of document.querySelectorAll(`.tile[data-id="${CSS.escape(id)}"]`)) t.classList.add("selected");
+    renderPanel();
+    // If the tile is now behind where the panel opened, scroll just enough to show it.
+    const tile = id && document.querySelector(`.tile.selected`), chart = el("chart");
+    if (tile) {
+        const over = tile.getBoundingClientRect().right + 16 - chart.getBoundingClientRect().right;
+        if (over > 0) chart.scrollLeft += over;
+    }
+}
+
+function centerChart() {
+    const chart = el("chart");
+    chart.scrollTop = 0;
+    chart.scrollLeft = (chart.scrollWidth - chart.clientWidth) / 2;
+}
+
+// Opens the branches above a tile, selects it and scrolls to it.
+function reveal(id) {
+    if (!ix.byId.has(id)) return;
+    const chain = ancestors(id);
+    if (focus && focus !== id && !chain.some(a => a.id === focus)) focus = null;
+    const from = focus ? chain.findIndex(a => a.id === focus) : 0;
+    for (const a of chain.slice(Math.max(from, 0))) { expanded.add(a.id); collapsed.delete(a.id); }
+    selected = id;
+    render();
+    const tile = document.querySelector(`.tile[data-id="${CSS.escape(id)}"]`);
+    if (!tile) return;
+    tile.scrollIntoView({block: "center", inline: "center", behavior: "smooth"});
+    tile.classList.add("flash");
+    setTimeout(() => tile.classList.remove("flash"), 1500);
+}
+
+function renderFound() {
+    const box = el("found"), q = el("find").value.trim().toLowerCase();
+    box.replaceChildren();
+    if (!q || !ix) { box.hidden = true; return; }
+    const terms = q.split(/\s+/);
+    const hits = ix.tiles.filter(t => {
+        const phones = [t.cell, t.desk, t.other];
+        const hay = [t.grade, t.name, t.section, ...phones, ...phones.map(v => v.replace(/\D/g, ""))].join(" ").toLowerCase();
+        return terms.every(w => hay.includes(w));
+    }).sort(byName);
+    if (!hits.length) box.append(node("div", "Nobody matches.", "none"));
+    for (const t of hits.slice(0, 25)) {
+        const b = button([personLabel(t), t.section, t.cell].filter(Boolean).join(" · "), "hit", () => { box.hidden = true; reveal(t.id); });
+        b.onmousedown = event => event.preventDefault();  // Keep the search box focused until the click lands.
+        box.append(b);
+    }
+    if (hits.length > 25) box.append(node("div", `${hits.length - 25} more. Type more to narrow it.`, "none"));
+    box.hidden = false;
+}
+
+/* ---------- Dragging: a person onto another person changes who calls them ---------- */
+
+let marked = null;
+const mark = target => { if (marked !== target) { marked?.classList.remove("drop-on"); marked = target; target?.classList.add("drop-on"); } };
+
+function dropTarget(event) {
+    if (!dragging) return null;
+    const tile = event.target.closest?.(".tile");
+    if (tile) return tile.dataset.id === dragging.id ? null : {tile: tile.dataset.id, el: tile};
+    const top = event.target.closest?.('[data-drop="top"]');
+    if (top) return {top: true, el: top};
+    return null;
+}
+
+document.addEventListener("dragstart", event => {
+    const tile = event.target.closest?.(".tile");
+    if (!tile) return;
+    dragging = {id: tile.dataset.id};
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", "");
+});
+document.addEventListener("dragend", () => { dragging = null; mark(null); });
+document.addEventListener("dragover", event => {
+    if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); return; }  // Otherwise the browser opens the file.
+    const target = dropTarget(event);
+    mark(target?.el || null);
+    if (!target) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+});
+document.addEventListener("drop", event => {
+    if (event.dataTransfer.files.length) { event.preventDefault(); return; }
+    const target = dropTarget(event), d = dragging;
+    mark(null);
+    dragging = null;
+    if (!target || !d) return;
+    event.preventDefault();
+    moveTile(d.id, target.top ? null : target.tile);
+});
+
+/* ---------- Showing addresses and notes ---------- */
+
+function setShown(kind, on, save = true) {
+    document.body.classList.toggle(`hide-${kind}`, !on);
+    el(`show-${kind === "address" ? "address" : "notes"}`).checked = on;
+    if (save) try { localStorage.setItem(`recall-tree-${kind}`, on ? "on" : "off"); } catch { /* Lasts for this page only. */ }
+}
+const shown = kind => !document.body.classList.contains(`hide-${kind}`);
+
+/* ---------- Printing ----------
+   The tree, or the contact list sorted by last name, each with or without addresses. A tree too wide
+   to read on one page prints as an overview, then a page for each person under the top who calls others. */
+
+const PAGE_W = 980, PAGE_H = 690;  // CSS pixels left on a landscape letter page after 10 mm margins and a heading
+let afterPrint = null;
+
+async function printFlow() {
+    if (!data?.people.length) return say("There is nobody to print yet.");
+    const v = await formDialog("Print", [
+        ["what", "What to print", {options: [["tree", "The recall tree"], ["list", "Contact list, sorted by last name"]]}],
+        ["address", "Addresses", {options: [["no", "Leave addresses off"], ["yes", "Include addresses"]], value: shown("address") ? "yes" : "no"}]
+    ], "Print");
+    if (!v) return;
+    // Show or hide addresses for the print, then put the screen back as it was.
+    const wasAddress = shown("address");
+    setShown("address", v.address === "yes", false);
+    afterPrint = () => setShown("address", wasAddress, false);
+    if (v.what === "list") return printList(v.address === "yes");
+    printTree();
+}
+
+function printList(withAddress) {
+    const box = el("print-pages");
+    box.replaceChildren();
+    const page = node("div", undefined, "print-page list"), table = node("table", undefined, "roster");
+    const [headRow, ...rows] = rosterRows(withAddress);
+    const thead = node("thead"), tr = node("tr");
+    for (const h of headRow) tr.append(node("th", h));
+    thead.append(tr);
+    const body = node("tbody");
+    for (const r of rows) {
+        const row = node("tr");
+        r.forEach((c, i) => row.append(node("td", c, i >= 3 && i <= 5 ? "nowrap" : "")));
+        body.append(row);
+    }
+    table.append(thead, body);
+    page.append(node("h2", `Recall roster · ${rows.length} ${rows.length === 1 ? "person" : "people"} · ${today()}`), table);
+    box.append(page);
+    document.body.classList.add("paged");
+    window.print();
+}
+
+async function printTree() {
+    const tree = el("tree"), forest = tree.firstElementChild;
+    if (!forest) return window.print();
+    const zoom = tree.style.zoom || "1";
+    tree.style.zoom = 1;
+    const tooBig = forest.scrollWidth * 0.75 > PAGE_W || forest.scrollHeight * 0.75 > PAGE_H;
+    const tops = forest.classList.contains("branch") ? [forest] : [...forest.children];
+    const parts = tops.flatMap(b => [...(b.querySelector(":scope > .kids")?.children || [])].filter(k => k.querySelector(":scope > .kids, :scope > .stack")));
+    tree.style.zoom = zoom;
+    if (!tooBig || !parts.length) return window.print();
+    const how = await choose("The tree is too wide to read on one page.", [
+        ["pages", `Overview, then a page for each of ${parts.length} branches`, "primary"], ["one", "Everything on one page (small)"]]);
+    if (!how) { afterPrint?.(); afterPrint = null; return; }
+    if (how === "one") return window.print();
+    const box = el("print-pages");
+    box.replaceChildren();
+    box.className = "measuring";
+    const page = (title, content, cls = "") => {
+        const p = node("div", undefined, "print-page"), f = node("div", undefined, "forest" + cls);
+        f.append(...content);
+        p.append(node("h2", title), f);
+        box.append(p);
+        return f;
+    };
+    const card = b => {
+        const c = b.firstElementChild.cloneNode(true), tile = c.classList.contains("tile") ? c : c.querySelector(".tile");
+        tile.querySelectorAll(".more").forEach(m => m.remove());
+        const n = stats(tile.dataset.id).total;
+        if (n) tile.append(node("div", `Calls ${n}, counting those further down`, "ov-below"));
+        return c;
+    };
+    // A person over the people they call, wrapped onto rows. whole: each one with everyone under them.
+    const wrapped = (b, whole) => {
+        const top = node("div", undefined, "ov-top"), under = [...(b.querySelector(":scope > .kids, :scope > .stack")?.children || [])];
+        top.append(whole ? b.firstElementChild.cloneNode(true) : card(b));
+        if (under.length) {
+            const grid = node("div", undefined, "ov-grid");
+            grid.append(...under.map(k => whole ? k.cloneNode(true) : card(k)));
+            top.append(grid);
+        }
+        return top;
+    };
+    const label = b => personLabel(ix.byId.get(b.querySelector(".tile")?.dataset.id));
+    const fit = f => { f.style.zoom = 1; f.style.zoom = Math.min(1, PAGE_W / (f.scrollWidth + 4), PAGE_H / (f.scrollHeight + 10)); return Number(f.style.zoom); };
+    fit(page(focus ? label(tops[0]) : "Whole recall tree", tops.map(b => wrapped(b, false)), " wrapped"));
+    for (const k of parts) {
+        const up = k.parentElement.closest(".branch");
+        const f = page(`${label(up)}  ›  ${label(k)}`, [k.cloneNode(true)]);
+        // A wide branch reads better wrapped onto rows than shrunk.
+        if (fit(f) < 0.8 && k.querySelector(":scope > .kids")) {
+            f.classList.add("wrapped");
+            f.replaceChildren(wrapped(k, true));
+            fit(f);
+        }
+    }
+    box.querySelectorAll(".more").forEach(m => { if (m.textContent === "−") m.remove(); });
+    box.className = "";
+    document.body.classList.add("paged");
+    window.print();
+}
+
+// Printing the tree on one page shrinks it to fit, then puts the zoom back. Ctrl+P does this too.
+let zoomBeforePrint = null;
+window.addEventListener("beforeprint", () => {
+    if (document.body.classList.contains("paged")) return;
+    const tree = el("tree"), forest = tree.firstElementChild;
+    zoomBeforePrint = tree.style.zoom || "1";
+    tree.style.zoom = 1;
+    if (!forest) return;
+    tree.style.zoom = Math.min(1, PAGE_W / (forest.scrollWidth + 4), PAGE_H / (forest.scrollHeight + 10));
+});
+window.addEventListener("afterprint", () => {
+    document.body.classList.remove("paged");
+    el("print-pages").replaceChildren();
+    if (zoomBeforePrint !== null) el("tree").style.zoom = zoomBeforePrint;
+    zoomBeforePrint = null;
+    afterPrint?.();
+    afterPrint = null;
+});
+
+/* ---------- Start ---------- */
+
+el("theme").onclick = () => {
+    setTheme(theme === "light" ? "dark" : "light");
+    try { localStorage.setItem("recall-tree-theme", theme); } catch { /* Lasts for this page only. */ }
+};
+el("offices").onchange = event => {
+    document.body.classList.toggle("no-offices", !event.target.checked);
+    try { localStorage.setItem("recall-tree-sections", event.target.checked ? "on" : "off"); } catch { /* Lasts for this page only. */ }
+};
+el("show-address").onchange = event => setShown("address", event.target.checked);
+el("show-notes").onchange = event => setShown("notes", event.target.checked);
+try {
+    if (localStorage.getItem("recall-tree-sections") === "off") { el("offices").checked = false; document.body.classList.add("no-offices"); }
+    setShown("address", localStorage.getItem("recall-tree-address") === "on", false);  // Addresses start hidden.
+    setShown("notes", localStorage.getItem("recall-tree-notes") !== "off", false);
+} catch { setShown("address", false, false); }
+el("depth").onchange = event => { depth = Number(event.target.value); expanded.clear(); collapsed.clear(); render(); };
+/* Zoom: the list's steps, or the mouse wheel over the chart, which keeps the spot under the pointer in place. */
+const ZOOMS = [0.5, 0.6, 0.7, 0.85, 1, 1.15, 1.3, 1.5, 1.75, 2];
+el("zoom").replaceChildren(...ZOOMS.map(z => new Option(`${Math.round(z * 100)}%`, String(z), false, z === 1)));
+function setZoom(z, at) {
+    const chart = el("chart"), tree = el("tree"), anchor = tree.firstElementChild;
+    const box = chart.getBoundingClientRect();
+    const x = at ? at.x : box.left + chart.clientWidth / 2, y = at ? at.y : box.top + chart.clientHeight / 2;
+    const before = anchor?.getBoundingClientRect();
+    tree.style.zoom = z;
+    el("zoom").value = String(z);
+    if (!before || !before.width || !before.height) return;
+    const after = anchor.getBoundingClientRect();
+    chart.scrollLeft += after.left + (x - before.left) * after.width / before.width - x;
+    chart.scrollTop += after.top + (y - before.top) * after.height / before.height - y;
+}
+el("zoom").onchange = event => setZoom(Number(event.target.value));
+// A mouse notch is about 100; trackpads and pinches send many small steps, so they add up first.
+let wheelSum = 0, wheelAt = 0;
+el("chart").addEventListener("wheel", event => {
+    event.preventDefault();
+    if (event.timeStamp - wheelAt > 250) wheelSum = 0;
+    wheelAt = event.timeStamp;
+    wheelSum += event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY;
+    if (Math.abs(wheelSum) < 40) return;
+    const now = ZOOMS.indexOf(Number(el("zoom").value)), next = Math.min(ZOOMS.length - 1, Math.max(0, now + (wheelSum < 0 ? 1 : -1)));
+    wheelSum = 0;
+    if (next !== now) setZoom(ZOOMS[next], {x: event.clientX, y: event.clientY});
+}, {passive: false});
+el("export").onclick = exportFlow;
+el("print").onclick = printFlow;
+el("other-file").onclick = () => attempt(pickFolder);
+el("find").oninput = renderFound;
+el("find").onfocus = renderFound;
+el("find").onkeydown = event => {
+    if (event.key === "Enter") el("found").querySelector(".hit")?.click();
+    if (event.key === "Escape") { el("find").value = ""; renderFound(); }
+};
+el("find").onblur = () => { el("found").hidden = true; };
+
+const chart = el("chart");
+chart.addEventListener("click", event => {
+    const tile = event.target.closest(".tile");
+    if (!tile || event.target.closest(".more")) return;
+    const id = tile.dataset.id;
+    if (picking) {
+        picking = false;
+        if (id !== selected) moveTile(selected, id); else select(selected);
+        return;
+    }
+    if (id !== selected) select(id);
+});
+chart.addEventListener("dblclick", event => {
+    const tile = event.target.closest(".tile");
+    if (!tile || event.target.closest(".more")) return;
+    focus = tile.dataset.id;
+    selected = focus;
+    render();
+    centerChart();
+});
+chart.addEventListener("keydown", event => {
+    const tile = event.target.closest(".tile");
+    if (tile && event.key === "Enter") select(tile.dataset.id);
+});
+// Drag the open space to move around a large tree; a click there closes the panel.
+let pan = null;
+chart.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || event.target.closest(".tile, button, input, a")) return;
+    pan = {x: event.clientX, y: event.clientY, left: chart.scrollLeft, top: chart.scrollTop, moved: false};
+    chart.setPointerCapture(event.pointerId);
+});
+chart.addEventListener("pointermove", event => {
+    if (!pan) return;
+    const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) { pan.moved = true; chart.classList.add("panning"); }
+    chart.scrollLeft = pan.left - dx;
+    chart.scrollTop = pan.top - dy;
+});
+const endPan = () => {
+    if (pan && !pan.moved && !picking) select(null);
+    pan = null;
+    chart.classList.remove("panning");
+};
+chart.addEventListener("pointerup", endPan);
+chart.addEventListener("pointercancel", endPan);
+
+document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || document.querySelector("dialog")) return;
+    if (picking) { picking = false; document.body.classList.remove("picking"); say(""); }
+    else if (!event.target.matches("input, textarea")) select(null);
+});
+
+// Picks up changes OneDrive brought in from another computer.
+async function refresh() {
+    if (document.hidden || document.querySelector("dialog") || dragging) return;
+    try {
+        if (handle) {
+            await queue;
+            const read = await readFrom(handle);
+            data = read.data;
+            size = read.size;
+        } else {
+            const neighbor = await loadNeighbor();
+            if (handle) return;
+            if (neighbor.data) data = neighbor.data;
+        }
+        if (!document.querySelector("dialog")) render();
+    } catch (error) { say(error.message); }
+}
+window.addEventListener("focus", refresh);
+document.addEventListener("visibilitychange", refresh);
+window.addEventListener("beforeunload", event => { if (pending) event.preventDefault(); });
+
+(async () => {
+    const [neighbor, file] = await Promise.all([loadNeighbor(), canSave ? recall() : null]);
+    data = neighbor.data || null;
+    remembered = file || null;
+    if (neighbor.error) say(neighbor.error);
+    render();
+    centerChart();
+    // Edge may still allow saving from last time; then there is nothing to click.
+    if (file && await file.queryPermission({mode: "readwrite"}).catch(() => "") === "granted") await attempt(reconnect);
+})();
+</script>
+</body>
+</html>
