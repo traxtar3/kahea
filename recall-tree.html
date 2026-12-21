@@ -97,14 +97,22 @@ body.panel-open #tree { min-width: calc(100% + var(--panel-width)); }
 .forest { display: flex; gap: 36px; align-items: flex-start; }
 .branch { display: flex; flex-direction: column; align-items: center; }
 .kids { display: flex; justify-content: center; padding-top: 22px; position: relative; }
-.kids::before { content: ""; position: absolute; top: 0; left: 50%; height: 22px; border-left: 1px solid var(--conn); }
-.kids > .branch { position: relative; padding: 22px 6px 0; }
-.kids > .branch::before, .kids > .branch::after {
-    content: ""; position: absolute; top: 0; width: 50%; height: 22px; border-top: 1px solid var(--conn);
-}
-.kids > .branch::before { right: 50%; }
-.kids > .branch::after { left: 50%; border-left: 1px solid var(--conn); }
-.kids > .branch:first-child::before, .kids > .branch:last-child::after { border-top: 0; }
+.kids::before { content: ""; position: absolute; top: 0; left: var(--mid, 50%); height: 22px; border-left: 1px solid var(--conn); }
+.kids > :is(.branch, .pile) { position: relative; padding: 22px 6px 0; }
+/* Packed branches' boxes overlap their neighbours, so only what is drawn takes the pointer. */
+#tree :is(.branch, .kids, .pile, .stack, .leaf, .head) { pointer-events: none; }
+#tree :is(.tile, .office-label) { pointer-events: auto; }
+/* Each child's line drops from the row's line to its tile. Packed boxes overlap, so the row's line is drawn once,
+   from the first drop to the last, where packTree measures them. */
+/* packTree sets these on one row or branch; the ones inside it start fresh. */
+.kids > * { --line-left: 0px; --line-width: 0px; --mid: 50%; --drop: 50%; --reach: 22px; }
+.kids > .branch::after { content: ""; position: absolute; top: 0; left: var(--drop, 50%); height: var(--reach, 22px); border-left: 1px solid var(--conn); }
+.kids::after { content: ""; position: absolute; top: 22px; left: var(--line-left, 0); width: var(--line-width, 0); border-top: 1px solid var(--conn); }
+/* People who call no one, beside ones who do, share one column at the start of the row;
+   its first tile's line reaches up to the row's line. */
+.pile > .stack { padding: 0 0 0 14px; }
+.pile > .stack > .leaf:first-child::after { top: -22px; height: calc(100% + 30px); }
+.pile > .stack > .leaf:first-child:last-child::after { height: calc(50% + 22px); }
 /* When every child is a leaf they stack in a column, so wide sections stay narrow. */
 .branch.stacked { align-items: flex-start; }
 .branch.stacked > .tile, .branch.stacked > .head { margin: 0 14px; }
@@ -204,6 +212,10 @@ dialog h2 { font-size: 16px; margin: 0 0 10px; }
 .ov-top { display: flex; flex-direction: column; align-items: center; }
 .ov-grid { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 18px 12px; max-width: 1150px;
     margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--conn); position: relative; }
+.ov-grid > .leaf::before, .ov-grid > .leaf::after { display: none; }
+.ov-grid > * { margin-left: 0 !important; margin-right: 0 !important; }
+.print-page :is(.ov-top, .ov-grid) > :is(.tile, .head) { translate: none !important; }
+.print-page :is(.ov-top, .ov-grid) > :is(.tile, .head) { margin-top: 0 !important; }
 .ov-grid::before { content: ""; position: absolute; top: -23px; left: 50%; height: 22px; border-left: 1px solid var(--conn); }
 .ov-below { font-size: 10px; color: var(--muted); padding: 0 6px 4px; }
 table.roster { border-collapse: collapse; width: 100%; font-size: 12px; }
@@ -893,18 +905,26 @@ function branch(t, level, above = officeAbove(t)) {
     more.title = open ? "Hide the people this person calls" : "Show the people this person calls";
     tile.append(more);
     if (!open) return b;
-    if (kids.length > 1 && kids.every(k => !kidsOf(k.id).length)) {
-        b.classList.add("stacked");
+    // A column of tiles.
+    const column = list => {
         const stack = node("div", undefined, "stack");
-        for (const k of kids) {
+        for (const k of list) {
             const leaf = node("div", undefined, "leaf"), kt = tileEl(k);
             if (startsOffice(k, mine)) { leaf.classList.add("labeled"); leaf.append(officeHead(k, kt)); } else leaf.append(kt);
             stack.append(leaf);
         }
-        b.append(stack);
+        return stack;
+    };
+    const alone = kids.filter(k => !kidsOf(k.id).length);
+    if (kids.length > 1 && alone.length === kids.length) {
+        b.classList.add("stacked");
+        b.append(column(kids));
     } else {
         const row = node("div", undefined, "kids");
-        for (const k of kids) row.append(branch(k, level + 1, mine));
+        // Two or more who call no one stack in one column at the start of the row.
+        const pile = alone.length > 1;
+        if (pile) { const p = node("div", undefined, "pile"); p.append(column(alone)); row.append(p); }
+        for (const k of kids) if (!pile || kidsOf(k.id).length) row.append(branch(k, level + 1, mine));
         b.append(row);
     }
     return b;
@@ -932,6 +952,112 @@ function renderTree() {
     const sections = new Map();
     for (const t of ix.tiles) if (t.section && !sections.has(officeKey(t.section))) sections.set(officeKey(t.section), t.section);
     el("section-names").replaceChildren(...[...sections.values()].sort((a, b) => a.localeCompare(b)).map(v => new Option(v)));
+    packTree();
+}
+
+// Each branch takes a box as wide as its widest level, so a small branch beside a wide one leaves empty space
+// above the wide one's lower levels. This slides each branch left, over that space, until something of it
+// (a tile, a section name or a connecting line) would come within PACK_GAP of the branches already to its left.
+// Rows are packed from the deepest up, so each branch already has its final shape when its own row is packed.
+const PACK_GAP = 16, PACK_V = 6;
+function packTree() {
+    const tree = el("tree");
+    const rows = [...tree.querySelectorAll(".kids")];
+    for (const r of rows) {
+        r.removeAttribute("style");
+        r.parentElement.firstElementChild.style.translate = "";
+        r.parentElement.style.removeProperty("--drop");
+        for (const k of r.children) { k.style.marginLeft = ""; k.style.marginRight = ""; }
+    }
+    for (const b of tree.querySelectorAll(".branch")) {
+        b.style.removeProperty("--reach");
+        b.firstElementChild.style.marginTop = "";
+        b.querySelector(":scope > .tile, :scope > .head > .tile")?.style.removeProperty("min-height");
+    }
+    const anyTile = tree.querySelector(".tile");
+    if (!anyTile || rows.length === 0) return;
+    const scale = anyTile.getBoundingClientRect().width / anyTile.offsetWidth || 1;
+    const depth = e => { let n = 0; for (let p = e.parentElement; p && p !== tree; p = p.parentElement) if (p.classList.contains("kids")) n++; return n; };
+    rows.sort((a, b) => depth(b) - depth(a));
+    const box = r => ({left: r.left, right: r.right, top: r.top, bottom: r.bottom});
+    // Where a child's line comes down from its row: the middle of its tile, or a shared column's line.
+    const drop = k => {
+        if (k.classList.contains("pile")) return k.getBoundingClientRect().left + 13 * scale;
+        const t = k.querySelector(".tile").getBoundingClientRect();
+        return t.left + t.width / 2;
+    };
+    // Everything a branch draws: tiles, office names, the line along each row under it, and each column's line.
+    const solids = e => {
+        // Hidden office names measure as empty boxes at the corner of the page; leave them out.
+        const out = [...e.querySelectorAll(".tile, .office-label")].map(x => x.getBoundingClientRect()).filter(r => r.width && r.height).map(box);
+        for (const row of e.querySelectorAll(".kids")) {
+            const kids = [...row.children], y = row.getBoundingClientRect().top + 22 * scale;
+            if (kids.length > 1) out.push({left: drop(kids[0]), right: drop(kids.at(-1)), top: y, bottom: y + scale});
+        }
+        for (const leaf of e.querySelectorAll(".leaf")) {
+            const r = leaf.getBoundingClientRect();
+            out.push({left: r.left - 8 * scale, right: r.left, top: r.top - 20 * scale, bottom: r.bottom});
+        }
+        return out;
+    };
+    // Line up each level: from the top down, tiles on one level start where the lowest of them starts
+    // (one with an office name above it sits lower) and stretch to the tallest, so the level below starts level too.
+    // Tiles in a column are left as they are.
+    const levels = new Map();
+    for (const b of tree.querySelectorAll(".branch")) {
+        if (b.closest(".leaf")) continue;
+        const d = depth(b);
+        if (!levels.has(d)) levels.set(d, []);
+        levels.get(d).push(b);
+    }
+    for (const d of [...levels.keys()].sort((a, b) => a - b)) {
+        const items = levels.get(d).map(b => ({b, head: b.firstElementChild, tile: b.querySelector(":scope > .tile, :scope > .head > .tile")}));
+        const rects = items.map(i => i.tile.getBoundingClientRect());
+        const top = Math.max(...rects.map(r => r.top)), tall = Math.max(...rects.map(r => r.height));
+        items.forEach((i, n) => {
+            const down = top - rects[n].top;
+            if (down > 0.5) {
+                i.head.style.marginTop = down / scale + "px";
+                i.b.style.setProperty("--reach", 22 + down / scale + "px");
+            }
+            if (tall - rects[n].height > 0.5) i.tile.style.minHeight = tall / scale + "px";
+        });
+    }
+    const gap = PACK_GAP * scale, v = PACK_V * scale;
+    for (const row of rows) {
+        const kids = [...row.children];
+        if (kids.length > 1) {
+            const shapes = kids.map(solids), boxes = kids.map(k => k.getBoundingClientRect()), shift = [0];
+            const placed = shapes[0].slice();
+            let moved = 0;
+            for (let i = 1; i < kids.length; i++) {
+                let room = Infinity;
+                for (const n of shapes[i]) for (const p of placed) {
+                    if (n.top < p.bottom + v && p.top < n.bottom + v) room = Math.min(room, n.left - moved - p.right - gap);
+                }
+                moved += room === Infinity ? 0 : Math.max(0, room);
+                shift.push(moved);
+                for (const n of shapes[i]) placed.push({...n, left: n.left - moved, right: n.right - moved});
+            }
+            kids.forEach((k, i) => { const d = shift[i] - (shift[i - 1] || 0); if (d > 0.5) k.style.marginLeft = -(d / scale) + "px"; });
+            // A branch slid left can reach out past the first one, or an earlier one past the last; the row widens to hold them,
+            // or what sticks out would land where the chart can't scroll.
+            const lefts = boxes.map((b, i) => b.left - shift[i]), rights = boxes.map((b, i) => b.right - shift[i]);
+            const outLeft = lefts[0] - Math.min(...lefts), outRight = Math.max(...rights) - rights.at(-1);
+            if (outLeft > 0.5) kids[0].style.marginLeft = outLeft / scale + "px";
+            if (outRight > 0.5) kids.at(-1).style.marginRight = outRight / scale + "px";
+        }
+        // The supervisor sits over the middle of the lines down to their people, and the row's line runs between them.
+        const r = row.getBoundingClientRect(), a = drop(kids[0]), b = drop(kids.at(-1));
+        const dx = ((a + b) / 2 - (r.left + r.width / 2)) / scale, up = row.parentElement;
+        if (Math.abs(dx) > 0.5) {
+            up.firstElementChild.style.translate = dx + "px";
+            up.style.setProperty("--drop", `calc(50% + ${dx}px)`);
+            row.style.setProperty("--mid", `calc(50% + ${dx}px)`);
+        }
+        row.style.setProperty("--line-left", (a - r.left) / scale + "px");
+        row.style.setProperty("--line-width", (b - a) / scale + "px");
+    }
 }
 
 function renderPanel(force = false) {
@@ -1113,6 +1239,7 @@ document.addEventListener("drop", event => {
 function setShown(kind, on, save = true) {
     document.body.classList.toggle(`hide-${kind}`, !on);
     el(`show-${kind === "address" ? "address" : "notes"}`).checked = on;
+    packTree();
     if (save) try { localStorage.setItem(`recall-tree-${kind}`, on ? "on" : "off"); } catch { /* Lasts for this page only. */ }
 }
 const shown = kind => !document.body.classList.contains(`hide-${kind}`);
@@ -1167,7 +1294,7 @@ async function printTree() {
     tree.style.zoom = 1;
     const tooBig = forest.scrollWidth * 0.75 > PAGE_W || forest.scrollHeight * 0.75 > PAGE_H;
     const tops = forest.classList.contains("branch") ? [forest] : [...forest.children];
-    const parts = tops.flatMap(b => [...(b.querySelector(":scope > .kids")?.children || [])].filter(k => k.querySelector(":scope > .kids, :scope > .stack")));
+    const parts = tops.flatMap(b => [...(b.querySelector(":scope > .kids")?.children || [])].filter(k => k.classList.contains("branch") && k.querySelector(":scope > .kids, :scope > .stack")));
     tree.style.zoom = zoom;
     if (!tooBig || !parts.length) return window.print();
     const how = await choose("The tree is too wide to read on one page.", [
@@ -1184,8 +1311,13 @@ async function printTree() {
         box.append(p);
         return f;
     };
+    // The tile (or section name and tile) at the top of a branch or column entry.
+    const headOf = b => { let e = b.firstElementChild; while (e.classList.contains("branch")) e = e.firstElementChild; return e; };
+    // The people right under a branch, with a shared column opened out.
+    const below = b => [...(b.querySelector(":scope > .kids, :scope > .stack")?.children || [])]
+        .flatMap(k => k.classList.contains("pile") ? [...k.querySelectorAll(":scope > .stack > .leaf")] : [k]);
     const card = b => {
-        const c = b.firstElementChild.cloneNode(true), tile = c.classList.contains("tile") ? c : c.querySelector(".tile");
+        const c = headOf(b).cloneNode(true), tile = c.classList.contains("tile") ? c : c.querySelector(".tile");
         tile.querySelectorAll(".more").forEach(m => m.remove());
         const n = stats(tile.dataset.id).total;
         if (n) tile.append(node("div", `Calls ${n}, counting those further down`, "ov-below"));
@@ -1193,7 +1325,7 @@ async function printTree() {
     };
     // A person over the people they call, wrapped onto rows. whole: each one with everyone under them.
     const wrapped = (b, whole) => {
-        const top = node("div", undefined, "ov-top"), under = [...(b.querySelector(":scope > .kids, :scope > .stack")?.children || [])];
+        const top = node("div", undefined, "ov-top"), under = below(b);
         top.append(whole ? b.firstElementChild.cloneNode(true) : card(b));
         if (under.length) {
             const grid = node("div", undefined, "ov-grid");
@@ -1248,6 +1380,7 @@ el("theme").onclick = () => {
 };
 el("offices").onchange = event => {
     document.body.classList.toggle("no-offices", !event.target.checked);
+    packTree();
     try { localStorage.setItem("recall-tree-sections", event.target.checked ? "on" : "off"); } catch { /* Lasts for this page only. */ }
 };
 el("show-address").onchange = event => setShown("address", event.target.checked);
@@ -1267,6 +1400,7 @@ function setZoom(z, at) {
     const x = at ? at.x : box.left + chart.clientWidth / 2, y = at ? at.y : box.top + chart.clientHeight / 2;
     const before = anchor?.getBoundingClientRect();
     tree.style.zoom = z;
+    packTree();  // Text sizes round a little differently at each zoom, so the levels are lined up again.
     el("zoom").value = String(z);
     if (!before || !before.width || !before.height) return;
     const after = anchor.getBoundingClientRect();
