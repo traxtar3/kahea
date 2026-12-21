@@ -175,8 +175,9 @@ body.picking .tile { cursor: crosshair; }
 .field :is(input, textarea, select) { width: 100%; }
 .field textarea { resize: vertical; }
 .controls { display: flex; flex-wrap: wrap; gap: 6px; }
-.panel-actions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-.panel-actions .danger { margin-left: auto; }
+/* Two even columns: adding on its own row, the call-order pair, then branch view and Remove. */
+.panel-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.panel-actions .wide { grid-column: 1 / -1; }
 #file-line { color: var(--muted); font-size: 11px; margin: 0; padding: 5px 14px; border-top: 1px solid var(--line); }
 
 /* Dialogs */
@@ -264,6 +265,7 @@ try { setTheme(localStorage.getItem("recall-tree-theme")); } catch { /* Storage 
     <label><input type="checkbox" id="show-notes" checked> Notes</label>
     <span id="count"></span>
     <span class="spacer"></span>
+    <button type="button" id="add-person" class="primary">+ Add person</button>
     <button type="button" id="export" title="A table sorted by last name, for Excel">Export CSV</button>
     <button type="button" id="print">Print</button>
     <button type="button" id="theme" title="Light or dark">◐</button>
@@ -986,12 +988,14 @@ function renderPanel(force = false) {
     fields.append(field("Name (Last, First M.)", "name", {placeholder: "Doe, Jane Q."}), pair, phones, field("Other phone (optional)", "other"),
         field("Address", "address", {area: 2}), field("Note", "note", {area: 3}));
 
-    const actions = node("div", undefined, "controls panel-actions");
+    const actions = node("div", undefined, "panel-actions");
+    const earlier = button("↑ Call earlier", "", () => reorder(t.id, -1)), later = button("↓ Call later", "", () => reorder(t.id, 1));
+    earlier.title = "Move up in the order their caller makes calls";
+    later.title = "Move down in the order their caller makes calls";
     actions.append(
-        button("Add someone they call", "primary", () => addTile(t.id)),
+        button("Add someone they call", "primary wide", () => addTile(t.id)),
+        earlier, later,
         button("Show only this branch", "", () => { focus = t.id; render(); centerChart(); }),
-        button("Earlier in call order", "", () => reorder(t.id, -1)),
-        button("Later in call order", "", () => reorder(t.id, 1)),
         button("Remove", "danger", () => deleteFlow(t)));
     panel.append(head, reports, fields, actions);
 }
@@ -1283,6 +1287,13 @@ el("chart").addEventListener("wheel", event => {
     if (next !== now) setZoom(ZOOMS[next], {x: event.clientX, y: event.clientY});
 }, {passive: false});
 el("export").onclick = exportFlow;
+// With someone selected, the new person can be someone they call; otherwise they start at the top.
+el("add-person").onclick = async () => {
+    const sel = selected && ix?.byId.get(selected);
+    if (!sel) return addTile(null);
+    const where = await choose("Where does the new person go?", [["top", "At the top level"], ["under", `Called by ${personLabel(sel)}`, "primary"]]);
+    if (where) addTile(where === "under" ? sel.id : null);
+};
 el("print").onclick = printFlow;
 el("other-file").onclick = () => attempt(pickFolder);
 el("find").oninput = renderFound;
