@@ -150,7 +150,8 @@ body.no-offices .office-label, body.no-offices .head > .tile::before { display: 
 }
 .t-top span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .t-name { padding: 6px 8px 3px; font-weight: 650; overflow-wrap: anywhere; }
-.t-phone { padding: 0 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.t-phone { padding: 0 8px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.t-phone span { display: inline-block; }  /* A long type wraps before the number, not inside it. */
 .t-phone b { font-weight: 600; color: var(--muted); font-size: 10px; margin-right: 4px; }
 .t-addr, .t-note { margin: 5px 8px 0; padding-top: 4px; border-top: 1px dashed var(--line); font-size: 11px; overflow-wrap: anywhere; white-space: pre-line; }
 .t-note { color: var(--muted); font-style: italic; }
@@ -263,7 +264,7 @@ try { setTheme(localStorage.getItem("recall-tree-theme")); } catch { /* Storage 
 <header id="top">
     <h1>Recall Tree</h1>
     <div class="search">
-        <input id="find" type="search" placeholder="Find a name, rank, section or phone number" autocomplete="off">
+        <input id="find" type="search" placeholder="Find a name, label or phone number" autocomplete="off">
         <div id="found" hidden></div>
     </div>
     <label>Levels
@@ -272,13 +273,13 @@ try { setTheme(localStorage.getItem("recall-tree-theme")); } catch { /* Storage 
     <label>Zoom
         <select id="zoom" title="Or scroll the wheel over the chart"></select>
     </label>
-    <label title="Show each section's name in a small box above the tile where it starts"><input type="checkbox" id="offices" checked> Sections</label>
+    <label title="Show Label-R in a small colored box above the tile where it starts"><input type="checkbox" id="offices" checked> Label-R boxes</label>
     <label><input type="checkbox" id="show-address"> Address</label>
     <label><input type="checkbox" id="show-notes" checked> Notes</label>
     <span id="count"></span>
     <span class="spacer"></span>
     <button type="button" id="add-person" class="primary">+ Add person</button>
-    <button type="button" id="export" title="A table sorted by last name, for Excel">Export CSV</button>
+    <button type="button" id="export" title="A table sorted by name, for Excel">Export CSV</button>
     <button type="button" id="print">Print</button>
     <button type="button" id="theme" title="Light or dark">◐</button>
 </header>
@@ -308,26 +309,6 @@ const list = v => Array.isArray(v) ? v : [];
 // crypto.randomUUID only exists on secure pages; some browsers don't count a file opened from disk.
 const newId = () => crypto.randomUUID?.() ??
     "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
-// Names as "Last, First M.". Typed with a comma it's LAST, FIRST MIDDLE; without one, LAST FIRST MIDDLE.
-const SUFFIX = /^(JR|SR|II|III|IV|V)$/;
-const capWord = w => w.toLowerCase().replace(/(^|[-'\u2019])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()).replace(/^Mc(\p{L})/u, (m, b) => "Mc" + b.toUpperCase());
-function formatName(raw) {
-    const s = text(raw).replace(/\./g, " ").replace(/\s+/g, " ").trim();
-    if (!s) return "";
-    let last, rest;
-    if (s.includes(",")) {
-        const i = s.indexOf(",");
-        last = s.slice(0, i).trim().split(" ").filter((w, n) => !(n > 0 && SUFFIX.test(w.toUpperCase())));
-        rest = s.slice(i + 1).replace(/,/g, " ").split(" ").filter(Boolean);
-    } else {
-        const w = s.split(" ");
-        last = [w.shift()];
-        rest = w;
-    }
-    rest = rest.filter(w => !SUFFIX.test(w.toUpperCase()));
-    const [first = "", middle = ""] = rest;
-    return last.map(capWord).join(" ") + (first ? ", " + capWord(first) : "") + (middle ? " " + middle[0].toUpperCase() + "." : "");
-}
 // Phone numbers: ten digits show as 555-555-1234, seven (such as DSN) as 555-1234. Anything else stays as typed.
 function cleanPhone(v) {
     const s = text(v), d = s.replace(/\D/g, "");
@@ -350,7 +331,7 @@ let dragging = null, ix = null, panelFor = null, panelSeen = null;
 function cleanPeople(raw) {
     const people = list(raw).filter(t => typeof t?.id === "string").map(t => ({
         id: t.id, parent: typeof t.parent === "string" ? t.parent : null, order: Number(t.order) || 0,
-        grade: text(t.grade), name: formatName(t.name), section: text(t.section), cell: text(t.cell), desk: text(t.desk), other: text(t.other),
+        grade: text(t.grade), name: text(t.name), section: text(t.section), cell: text(t.cell), desk: text(t.desk), other_type: text(t.other_type), other: text(t.other),
         address: String(t.address ?? "").trim(), note: String(t.note ?? "").trim(), updated_at: text(t.updated_at)
     }));
     const byId = new Map(people.map(t => [t.id, t]));
@@ -588,8 +569,9 @@ function ancestors(id) {
     for (let p = ix.byId.get(id)?.parent; p && ix.byId.has(p); p = ix.byId.get(p).parent) out.unshift(ix.byId.get(p));
     return out;
 }
-const personLabel = t => t ? [t.grade, t.name].filter(Boolean).join(" ") || "New person" : "";
-// Sorted by last name, which is how names are written ("Last, First M.").
+// How a person is named everywhere else, such as "Called by". A tile without a name goes by its Label-L.
+const personLabel = t => t ? t.name || t.grade || "New person" : "";
+// Sorted by name, as typed.
 const byName = (a, b) => (a.name || "~").localeCompare(b.name || "~", undefined, {sensitivity: "base"});
 
 /* ---------- Changes ---------- */
@@ -606,7 +588,7 @@ async function addTile(parent) {
         if (parent) findTile(latest, parent);
         const up = parent && latest.people.find(x => x.id === parent);
         const t = {id: newId(), parent, order: nextOrder(latest.people, parent), grade: "", name: "", section: up?.section || "",
-            cell: "", desk: "", other: "", address: "", note: "", updated_at: stamp()};
+            cell: "", desk: "", other_type: "", other: "", address: "", note: "", updated_at: stamp()};
         latest.people.push(t);
         return {tile: t};
     }));
@@ -716,11 +698,11 @@ function download(rows) {
     setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
 
-// The contact table: everyone, by last name. Shared by Export CSV and printing the contact list.
+// The contact table: everyone, by name. Shared by Export CSV and printing the contact list.
 function rosterRows(withAddress = true) {
-    const rows = [["Rank", "Name", "Section", "Cell phone", "Desk phone", "Other phone", ...(withAddress ? ["Address"] : [])]];
+    const rows = [["Label-L", "Name", "Label-R", "Cell phone", "Desk phone", "Type", "Number", ...(withAddress ? ["Address"] : [])]];
     for (const t of [...ix.tiles].sort(byName)) {
-        rows.push([t.grade, t.name, t.section, t.cell, t.desk, t.other, ...(withAddress ? [t.address] : [])]);
+        rows.push([t.grade, t.name, t.section, t.cell, t.desk, t.other_type, t.other, ...(withAddress ? [t.address] : [])]);
     }
     return rows;
 }
@@ -744,7 +726,7 @@ function button(label, className, action) {
     made.onclick = action;
     return made;
 }
-// Names end with a period ("Last, First M."), so a sentence ending with one doesn't get a second.
+// A name can end with a period, so a sentence ending with one doesn't get a second.
 const tidy = message => String(message).replace(/\.\.(?=\s|$)/g, ".");
 const say = message => { el("notice").textContent = tidy(message); };
 const kilobytes = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -858,17 +840,17 @@ function tileEl(t) {
     const top = node("div", undefined, "t-top");
     top.append(node("span", t.grade), node("span", t.section));
     div.append(top, node("div", t.name || "New person", "t-name" + (t.name ? "" : " faint")));
-    const phone = (label, v) => { if (!v) return; const p = node("div", undefined, "t-phone"); p.append(node("b", label), document.createTextNode(v)); div.append(p); };
+    const phone = (label, v) => { if (!v) return; const p = node("div", undefined, "t-phone"); p.append(node("b", label), node("span", v)); div.append(p); };
     phone("CELL", t.cell);
     phone("DESK", t.desk);
-    phone("OTHER", t.other);
+    phone(t.other_type || "OTHER", t.other);
     if (!t.cell && !t.desk && !t.other) div.append(node("div", "No phone number", "t-phone faint"));
     if (t.address) div.append(node("div", t.address, "t-addr"));
     if (t.note) div.append(node("div", t.note, "t-note"));
     return div;
 }
 
-/* Sections. A tile starts a section when its section differs from the nearest one above it;
+/* Sections, from Label-R. A tile starts a section when its section differs from the nearest one above it;
    tiles left blank belong to the section above. The same section gets the same color everywhere. */
 const OFFICE_COLORS = ["#5b9be0", "#4fb386", "#d39a3c", "#a982dc", "#dc6f8a", "#3db3b8", "#a3ad4a", "#d2804c", "#7f8fe8", "#c47fc0"];
 const officeKey = v => text(v).toUpperCase();
@@ -886,7 +868,7 @@ const startsOffice = (t, above) => Boolean(officeKey(t.section)) && officeKey(t.
 function officeHead(t, tile) {
     const head = node("div", undefined, "head"), label = node("div", t.section, "office-label");
     label.style.setProperty("--office", officeColors.get(officeKey(t.section)) || OFFICE_COLORS[0]);
-    label.title = "Section: " + t.section;
+    label.title = "Label-R: " + t.section;
     head.append(label, tile);
     return head;
 }
@@ -1100,7 +1082,6 @@ function renderPanel(force = false) {
         if (opts.area) input.rows = opts.area;
         input.onchange = () => {
             let v = opts.area ? input.value.trim() : input.value.trim();
-            if (key === "name") v = formatName(v);
             if (key === "cell" || key === "desk" || key === "other") v = cleanPhone(v);
             input.value = v;
             saveFields(t.id, {[key]: v});
@@ -1109,9 +1090,11 @@ function renderPanel(force = false) {
         return w;
     };
     const fields = node("div", undefined, "fields"), pair = node("div", undefined, "pair"), phones = node("div", undefined, "pair");
-    pair.append(field("Rank", "grade"), field("Section", "section", {list: "section-names"}));
+    pair.append(field("Label-L", "grade"), field("Label-R", "section", {list: "section-names"}));
     phones.append(field("Cell phone", "cell"), field("Desk phone", "desk"));
-    fields.append(field("Name (Last, First M.)", "name", {placeholder: "Doe, Jane Q."}), pair, phones, field("Other phone (optional)", "other"),
+    const otherPhone = node("div", undefined, "pair");  // A third phone; its type shows on the tile where CELL and DESK do.
+    otherPhone.append(field("Type", "other_type", {placeholder: "Home, DSN..."}), field("Number", "other"));
+    fields.append(field("Name", "name"), pair, phones, otherPhone,
         field("Address", "address", {area: 2}), field("Note", "note", {area: 3}));
 
     const actions = node("div", undefined, "panel-actions");
@@ -1181,7 +1164,7 @@ function renderFound() {
     const terms = q.split(/\s+/);
     const hits = ix.tiles.filter(t => {
         const phones = [t.cell, t.desk, t.other];
-        const hay = [t.grade, t.name, t.section, ...phones, ...phones.map(v => v.replace(/\D/g, ""))].join(" ").toLowerCase();
+        const hay = [t.grade, t.name, t.section, t.other_type, ...phones, ...phones.map(v => v.replace(/\D/g, ""))].join(" ").toLowerCase();
         return terms.every(w => hay.includes(w));
     }).sort(byName);
     if (!hits.length) box.append(node("div", "Nobody matches.", "none"));
@@ -1245,7 +1228,7 @@ function setShown(kind, on, save = true) {
 const shown = kind => !document.body.classList.contains(`hide-${kind}`);
 
 /* ---------- Printing ----------
-   The tree, or the contact list sorted by last name, each with or without addresses. A tree too wide
+   The tree, or the contact list sorted by name, each with or without addresses. A tree too wide
    to read on one page prints as an overview, then a page for each person under the top who calls others. */
 
 const PAGE_W = 980, PAGE_H = 690;  // CSS pixels left on a landscape letter page after 10 mm margins and a heading
@@ -1254,7 +1237,7 @@ let afterPrint = null;
 async function printFlow() {
     if (!data?.people.length) return say("There is nobody to print yet.");
     const v = await formDialog("Print", [
-        ["what", "What to print", {options: [["tree", "The recall tree"], ["list", "Contact list, sorted by last name"]]}],
+        ["what", "What to print", {options: [["tree", "The recall tree"], ["list", "Contact list, sorted by name"]]}],
         ["address", "Addresses", {options: [["no", "Leave addresses off"], ["yes", "Include addresses"]], value: shown("address") ? "yes" : "no"}]
     ], "Print");
     if (!v) return;
@@ -1277,7 +1260,7 @@ function printList(withAddress) {
     const body = node("tbody");
     for (const r of rows) {
         const row = node("tr");
-        r.forEach((c, i) => row.append(node("td", c, i >= 3 && i <= 5 ? "nowrap" : "")));
+        r.forEach((c, i) => row.append(node("td", c, [3, 4, 6].includes(i) ? "nowrap" : "")));
         body.append(row);
     }
     table.append(thead, body);
